@@ -78,7 +78,20 @@ def _conteudo(path: Path, sources: dict):
     return Counter((t.date, t.amount, t.desc) for t in parsed.txns) if parsed else None
 
 
-def _podar_faturas(verbose: bool) -> list:
+def _sem_nada_em_comum(a: Path, b: Path, sources: dict) -> bool:
+    """Duas faturas do mesmo mês e formato sem nenhum lançamento igual (data e valor): uma delas foi lida errado.
+
+    Formatos diferentes não são comparados, porque podem trazer datas diferentes para a mesma compra.
+    """
+    if a.suffix.lower() != b.suffix.lower():
+        return False
+    ca, cb = _conteudo(a, sources), _conteudo(b, sources)
+    if not ca or not cb:
+        return False
+    return not ({k[:2] for k in ca} & {k[:2] for k in cb})
+
+
+def _podar_faturas(sources: dict, verbose: bool) -> list:
     """Uma fatura por mês em cada pasta de cartão: fica o melhor formato e, nele, o arquivo mais novo."""
     apagados = []
     for pasta in [p for p in STATEMENTS.iterdir() if p.is_dir() and p.name.endswith("cartao")]:
@@ -92,6 +105,9 @@ def _podar_faturas(verbose: bool) -> list:
                 continue
             fs.sort(key=lambda f: (PRIORIDADE.get(f.suffix.lower(), 0), f.stat().st_mtime), reverse=True)
             for f in fs[1:]:
+                if any(_sem_nada_em_comum(f, g, sources) for g in fs if g != f and g.exists()):
+                    print(f"  ! {f.relative_to(DATA)} mantido: outra fatura do mesmo mês não tem nenhum lançamento em comum, confira")
+                    continue
                 apagados.append((f.relative_to(DATA), fs[0].relative_to(DATA)))
                 f.unlink()
             limpo = pasta / f"fatura_{mes}{fs[0].suffix.lower()}"
@@ -189,6 +205,12 @@ def organize(sources: dict, paths: list[Path] | None = None, verbose: bool = Tru
         if dest.resolve() == path.resolve():
             continue
         fatura = dest.name.startswith("fatura_")
+        if fatura:  # entrar aqui trocaria a fatura guardada por outra que não tem nada dela
+            estranha = next((f for f in folder.glob(f"{dest.stem}*") if f.is_file() and f != path and _sem_nada_em_comum(path, f, sources)), None)
+            if estranha:
+                print(f"  ? {path.name}: nenhum lançamento em comum com {estranha.relative_to(DATA)}, do mesmo mês")
+                report["unknown"].append(path.name)
+                continue
         if dest.exists() and not fatura and dest.suffix.lower() == path.suffix.lower():
             # mesmo período e formato: se um contém o outro, fica só o mais completo
             novo, velho = _conteudo(path, sources), _conteudo(dest, sources)
@@ -210,7 +232,7 @@ def organize(sources: dict, paths: list[Path] | None = None, verbose: bool = Tru
         report["moved"].append((path.name, dest.relative_to(DATA)))
         if not fatura:
             report["apagado"] += [(str(a), m) for a, m in _podar_extratos(sources, dest)]
-    report["apagado"] += [(str(a), f"mesma fatura, fica {b}") for a, b in _podar_faturas(verbose)]
+    report["apagado"] += [(str(a), f"mesma fatura, fica {b}") for a, b in _podar_faturas(sources, verbose)]
 
     if verbose:
         for src, dst in report["moved"]:

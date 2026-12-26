@@ -667,13 +667,17 @@ class Planejamento(_Comum, FavaExtensionBase):
 
     @extension_endpoint("assinatura", ["POST"])
     def assinatura(self):
-        """Cancelei / Reativar uma assinatura (tira ou volta para a previsão)."""
+        """Cancelei / Reativar (tira ou volta para a previsão) e É anual / É mensal."""
         from flask import jsonify, request
 
         from app import assinaturas
         d = request.get_json(force=True)
         if d.get("acao") == "cancelar":
             assinaturas.cancelar(d["key"], d.get("nome", d["key"]), date.today())
+        elif d.get("acao") == "anual":
+            assinaturas.marcar_anual(d["key"], d.get("nome", d["key"]))
+        elif d.get("acao") == "mensal":
+            assinaturas.marcar_mensal(d["key"])
         else:
             assinaturas.reativar(d["key"])
         return jsonify({"ok": True})
@@ -2097,7 +2101,7 @@ class Simulador(_Comum, FavaExtensionBase):
                          "essencial": nome in ESSENCIAIS, "compromisso": nome in COMPROMISSO})
         cats.sort(key=lambda c: (c["grupo"] != "Fixas", -float(c["previsto"])))
         subs = [{"key": s["key"], "nome": s["nome"], "valor": s["valor"], "account": s["account"]}
-                for s in fc["assinaturas"] if s["status"] == "ativa"]
+                for s in fc["assinaturas"] if s["status"] == "ativa" and not s.get("anual")]
         certos = self._certos(fc, today)
         return json.dumps(_plain({
             "hoje": saldo["total"], "a_receber": fc.get("a_receber_mes", 0), "gap": fc["gap"],

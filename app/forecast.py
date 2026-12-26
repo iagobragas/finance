@@ -156,6 +156,8 @@ def forecast(entries, today: date, horizon: int | None = None, cfg: dict | None 
     receitas = []
     for acc in sorted(a for a in avg if a.startswith("Income:") and not a.endswith("A-Revisar")):  # Pix sem categoria não se repete
         media = (-avg[acc]).quantize(CENT)
+        if acc.endswith(":Extra"):  # hora extra/bônus não se repete: só vale o informado em extras_receita
+            continue
         rule = _lookup(cfg["receitas"], acc)
         modo = rule.get("modo", "media")
         for ym in months:
@@ -172,6 +174,7 @@ def forecast(entries, today: date, horizon: int | None = None, cfg: dict | None 
 
     # ---- categorias de gasto
     # assinaturas: em vez da média, a soma das assinaturas ativas (continuam até você marcar "Cancelei")
+    from app.assinaturas import cobrancas as _cobrancas
     from app.assinaturas import detectar as _subs
     from app.assinaturas import mensal as _mensal
     subs = _subs(entries, today)
@@ -209,6 +212,14 @@ def forecast(entries, today: date, horizon: int | None = None, cfg: dict | None 
         categorias.append({"account": acc, "media": media, "modo": modo, "valor": D(rule.get("valor", 0)),
                            "previsto": valor, "grupo": acc.split(":")[1]})
 
+    # ---- assinaturas anuais: o valor cheio, só no mês da renovação
+    if months:
+        ini, fim = date(*months[0], 1), add_months(date(*months[-1], 1), 1)
+        for s in _cobrancas([s for s in subs if s.get("anual")], ini, fim):
+            ym = (s["date"].year, s["date"].month)
+            if ym in months:
+                per_account[s["account"]][ym] += s["valor"]
+
     # ---- parcelas futuras (valor exato)
     latest = {}
     for e in txns:
@@ -219,10 +230,15 @@ def forecast(entries, today: date, horizon: int | None = None, cfg: dict | None 
         exp = [p for p in e.postings if p.account.startswith("Expenses:")]
         if not exp:
             continue
-        desc = re.sub(r"\s*\(Parcela.*$", "", e.narration).strip()
+        desc = re.sub(r"\s*(\(Parcela.*| - Parcela \d+/\d+)$", "", e.narration).strip()
         # a mesma compra vem com nomes diferentes no PDF e no CSV ("LOJA CENTRO SP 000183" / "LOJA CENTRO SP"):
         # identifica pela data da compra, nº de parcelas, conta e valor (arredondado: 110,01 / 109,99)
-        key = (total, add_months(e.date, -(n - 1)), exp[0].account, round(abs(exp[0].units.number)))
+        compra = add_months(e.date, -(n - 1))
+        key = (total, compra, exp[0].account, round(abs(exp[0].units.number)))
+        if key not in latest:  # Nubank: da 2ª parcela em diante a data vem um dia antes (10/03 -> 09/04) e o valor muda centavos
+            key = next((k for k, (n0, _, v0, _, desc0) in latest.items()
+                        if n0 != n and k[0] == total and k[2] == exp[0].account and desc0 == desc
+                        and abs((k[1] - compra).days) <= 3 and abs(v0 - exp[0].units.number) <= Decimal("0.05")), key)
         pay = next((p.account for p in e.postings if not p.account.startswith(("Expenses:", "Income:"))), "")
         if key not in latest or n > latest[key][0]:
             latest[key] = (n, e.date, exp[0].units.number, pay, desc)

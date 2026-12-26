@@ -1,7 +1,8 @@
 """Assinaturas: cobranças mensais nas categorias de assinatura (Apple, Claude, celular...).
 
 Cada assinatura vista nos extratos é prevista para continuar todo mês, no mesmo dia e com o último valor,
-até ser marcada como cancelada (aba Planejamento -> "Cancelei"). As canceladas ficam em config/assinaturas.yaml.
+até ser marcada como cancelada (aba Planejamento -> "Cancelei"). A que cobra uma vez por ano (domínio...) é marcada
+com "É anual" e só entra no mês da renovação. As duas marcas ficam em config/assinaturas.yaml.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ def _sem(s: str) -> str:
 def nome(desc: str) -> str:
     """'PG *DRY COMPANY B' -> 'Dry Company', 'APPLE.COM/BILL' -> 'Apple', 'ANTHROPIC* CLAUDE SUB' -> 'Anthropic Claude'."""
     d = re.sub(r"\(.*?\)", " ", desc)
+    d = re.sub(r"^pix enviado\s*-\s*", "", d, flags=re.I)
     d = re.sub(r"^(PG|PAG|IFD|MP|EBN|DL|HTM)\s*\*?\s+", "", d, flags=re.I)
     d = re.sub(r"\bCOM\s+BILL\b", "", d, flags=re.I)
     d = re.sub(r"\.COM(/BILL)?|\bSUB\b|\bB$|\*|\d+", " ", d, flags=re.I)
@@ -36,7 +38,8 @@ def nome(desc: str) -> str:
     return d.title() if d.isupper() or d.islower() else d
 
 
-RUIDO = {"pg", "pag", "com", "bill", "sub", "ifd", "dl", "mp", "ebn", "htm", "www", "br", "ltda", "sa"}
+RUIDO = {"pg", "pag", "com", "bill", "sub", "ifd", "dl", "mp", "ebn", "htm", "www", "br", "ltda", "sa",
+         "pix", "enviado"}  # sem isso, toda assinatura paga por Pix teria a mesma chave
 
 
 def chave(desc: str) -> str:
@@ -64,7 +67,8 @@ def load() -> dict:
 
 
 def save(cfg: dict) -> None:
-    CONFIG.write_text("# Assinaturas marcadas como canceladas (não entram mais na previsão). Editado pela aba Planejamento.\n"
+    CONFIG.write_text("# Assinaturas canceladas (não entram mais na previsão) e anuais (entram só no mês da renovação).\n"
+                      "# Editado pela aba Planejamento. Em anuais, \"renova\" (opcional) é a data da próxima renovação.\n"
                       + yaml.safe_dump(cfg, allow_unicode=True, sort_keys=True))
 
 
@@ -80,9 +84,22 @@ def reativar(k: str) -> None:
     save(cfg)
 
 
+def marcar_anual(k: str, nome_: str, renova: date | None = None) -> None:
+    cfg = load()
+    cfg.setdefault("anuais", {})[k] = {"nome": nome_, **({"renova": renova.isoformat()} if renova else {})}
+    save(cfg)
+
+
+def marcar_mensal(k: str) -> None:
+    cfg = load()
+    (cfg.get("anuais") or {}).pop(k, None)
+    save(cfg)
+
+
 def detectar(entries, today: date) -> list[dict]:
     """Todas as assinaturas vistas, com a situação (ativa / cancelada / parada) e a próxima cobrança prevista."""
-    canceladas = load().get("canceladas") or {}
+    cfg = load()
+    canceladas, anuais = cfg.get("canceladas") or {}, cfg.get("anuais") or {}
     grupos = defaultdict(list)
     for e in entries:
         if not isinstance(e, Transaction) or e.meta.get("parcela"):
@@ -96,19 +113,22 @@ def detectar(entries, today: date) -> list[dict]:
         cobr.sort()
         ult_d, ult_v, acc, pay, desc = cobr[-1]
         canc = canceladas.get(k)
-        prox = _add_month(ult_d)
+        anual = k in anuais
+        passo = 12 if anual else 1
+        renova = date.fromisoformat(str(anuais[k]["renova"])) if anual and anuais[k].get("renova") else None
+        prox = renova if renova and renova > ult_d else _add_month(ult_d, passo)
         while prox <= today:
-            prox = _add_month(prox)
+            prox = _add_month(prox, passo)
         if canc:
             status = "cancelada"
-        elif (today - ult_d).days > SUMIU_DIAS:
+        elif not anual and (today - ult_d).days > SUMIU_DIAS:
             status = "parada"  # não cobra há 2 meses: não prevê, mas não precisa cancelar
         else:
             status = "ativa"
         cobrou_depois = bool(canc and ult_d > date.fromisoformat(canc["desde"]))
         out.append({"key": k, "nome": nome(desc), "desc": desc, "valor": ult_v, "account": acc, "pay": pay,
                     "dia": ult_d.day, "ultima": ult_d, "proxima": prox if status == "ativa" else None,
-                    "status": status, "n": len(cobr), "cancelada_em": canc and canc["desde"],
+                    "status": status, "anual": anual, "n": len(cobr), "cancelada_em": canc and canc["desde"],
                     "cobrou_depois": cobrou_depois,
                     "historico": [{"d": d.isoformat(), "v": float(v)} for d, v, *_ in cobr[-6:]]})
     out.sort(key=lambda s: ({"ativa": 0, "parada": 1, "cancelada": 2}[s["status"]], -s["valor"]))
@@ -121,6 +141,13 @@ def cobrancas(subs: list[dict], de: date, ate: date) -> list[dict]:
     for s in subs:
         if s["status"] != "ativa":
             continue
+        if s.get("anual"):
+            d = s["proxima"]
+            while d <= ate:
+                if de <= d:
+                    out.append({**s, "date": d})
+                d = _add_month(d, 12)
+            continue
         d = s["ultima"]
         while d <= ate:
             d = _add_month(d)
@@ -130,9 +157,9 @@ def cobrancas(subs: list[dict], de: date, ate: date) -> list[dict]:
 
 
 def mensal(subs: list[dict]) -> dict:
-    """Valor mensal previsto por categoria (só as ativas)."""
+    """Valor mensal previsto por categoria (só as ativas; a anual entra à parte, no mês da renovação)."""
     tot = defaultdict(Decimal)
     for s in subs:
-        if s["status"] == "ativa":
+        if s["status"] == "ativa" and not s.get("anual"):
             tot[s["account"]] += s["valor"]
     return dict(tot)
