@@ -212,22 +212,23 @@ function start() {
     const subs = data.assinaturas || [];
     const dm = (d) => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "—";
     const ativas = subs.filter((a) => a.status === "ativa");
-    const total = ativas.reduce((s, a) => s + a.valor, 0);
+    const total = ativas.filter((a) => !a.anual).reduce((s, a) => s + a.valor, 0);
     $("pl-ass").innerHTML = subs.length
       ? `<thead><tr><th>Assinatura</th><th class="n">Valor</th><th>Dia</th><th>Última</th><th>Próxima</th><th>Situação</th><th></th></tr></thead><tbody>` +
         subs.map((a) => {
           const st = a.cobrou_depois ? ["alerta", `cobrou depois de cancelar (${dm(a.cancelada_em)})`]
-            : a.status === "ativa" ? ["ativa", "ativa · prevista"]
+            : a.status === "ativa" ? ["ativa", a.anual ? "ativa · anual" : "ativa · prevista"]
             : a.status === "cancelada" ? ["", `cancelada em ${dm(a.cancelada_em)}`]
             : ["", "parada · sem cobrança há 2 meses"];
           const btn = a.status === "cancelada"
             ? `<button class="btn ghost small" type="button" data-ass="${esc(a.key)}" data-acao="reativar">Reativar</button>`
-            : a.status === "ativa" ? `<button class="btn ghost small" type="button" data-ass="${esc(a.key)}" data-nome="${esc(a.nome)}" data-acao="cancelar">Cancelei</button>` : "";
+            : a.status === "ativa" ? `<button class="btn ghost small" type="button" data-ass="${esc(a.key)}" data-nome="${esc(a.nome)}" data-acao="${a.anual ? "mensal" : "anual"}">${a.anual ? "É mensal" : "É anual"}</button>
+              <button class="btn ghost small" type="button" data-ass="${esc(a.key)}" data-nome="${esc(a.nome)}" data-acao="cancelar">Cancelei</button>` : "";
           return `<tr class="${a.status !== "ativa" ? "off" : ""}"><td class="nm">${esc(a.nome)}<small>${esc(a.cat)} · ${a.cartao ? "cartão" : "Pix/débito"} · ${a.n} cobrança${a.n > 1 ? "s" : ""}</small></td>
-            <td class="n">R$ ${brl(a.valor, true)}</td><td>dia ${a.dia}</td><td>${dm(a.ultima)}</td><td>${dm(a.proxima)}</td>
+            <td class="n">R$ ${brl(a.valor, true)}</td><td>dia ${a.dia}</td><td>${dm(a.ultima)}</td><td>${dm(a.proxima)}${a.anual && a.proxima ? `/${a.proxima.slice(0, 4)}` : ""}</td>
             <td><span class="ass-st ${st[0]}">${st[1]}</span></td><td class="n">${btn}</td></tr>`;
         }).join("") +
-        `<tr class="grp"><td>Total por mês (ativas)</td><td class="n">R$ ${brl(total, true)}</td><td colspan="5"></td></tr></tbody>`
+        `<tr class="grp"><td>Total por mês (ativas, sem as anuais)</td><td class="n">R$ ${brl(total, true)}</td><td colspan="5"></td></tr></tbody>`
       : `<tbody><tr><td class="muted">Nenhuma assinatura encontrada nos extratos.</td></tr></tbody>`;
     $("pl-ass").querySelectorAll("[data-ass]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;

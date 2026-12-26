@@ -131,6 +131,12 @@ def is_cora_pj(path: Path) -> bool:
     return bool(head) and head[0].startswith("Data,Transação,Tipo Transação")
 
 
+def id_cora(desc: str) -> str:
+    """Identidade do lançamento nos dois formatos do Cora: o OFX é a descrição do CSV + ' - <CPF/CNPJ>'."""
+    sem_doc = re.sub(r"\s+-\s+[\d.•*/-]{11,18}\s*$", "", desc)
+    return "cora " + re.sub(r"\s+", " ", sem_doc).strip().casefold()
+
+
 def parse_cora_pj(path: Path, account: str) -> Parsed:
     out = Parsed()
     with path.open(encoding="utf-8-sig") as f:
@@ -138,11 +144,33 @@ def parse_cora_pj(path: Path, account: str) -> Parsed:
             dt = datetime.strptime(r["Data"].strip(), "%d/%m/%Y").date()
             desc = f"{r['Transação'].strip()} - {r['Identificação'].strip()}"
             out.txns.append(Txn(dt, desc, br_decimal(r["Valor"]), account, path.name,
-                                {"meio": meio_inter(r["Transação"]) + " PJ"}))
+                                {"meio": meio_inter(r["Transação"]) + " PJ", "_id": id_cora(desc)}))
     return out
 
 
 # ---------------------------------------------------------------- Nubank cartão (CSV)
+
+PARCELA_NU_RE = re.compile(r" - Parcela (\d+)/(\d+)$")
+
+
+def parcela_nubank(desc: str) -> dict:
+    """"Loja - Parcela 2/6" -> {"parcela": "2/6"}. A descrição fica como está: as categorias decididas dependem dela."""
+    m = PARCELA_NU_RE.search(desc)
+    return {"parcela": f"{int(m.group(1))}/{int(m.group(2))}"} if m else {}
+
+
+def saldo_anterior_nubank(desc: str) -> bool:
+    """Linha que o Nubank cria quando a fatura anterior é paga em atraso: soma compras que já estão no livro."""
+    return desc.strip().casefold() == "valor pendente do mês anterior"
+
+
+def so_parcelas_futuras(txns: list[Txn]) -> bool:
+    """Fatura futura do Nubank: só parcelas (da 2ª em diante) que ainda não chegaram na data.
+
+    Olha a data para não confundir com uma fatura já cobrada em que só houve parcelas.
+    """
+    return bool(txns) and all(t.date > date.today() and not t.meta.get("parcela", "1/").startswith("1/") for t in txns)
+
 
 def is_nubank_card(path: Path) -> bool:
     if path.suffix.lower() != ".csv":
@@ -159,8 +187,13 @@ def parse_nubank_card(path: Path, account: str) -> Parsed:
         for r in csv.DictReader(f):
             dt = date.fromisoformat(r["date"].strip())
             # CSV do Nubank: positivo = compra, negativo = pagamento/estorno
-            out.txns.append(Txn(dt, r["title"].strip(), -br_decimal(r["amount"]), account, path.name,
-                                {"meio": "Crédito Nubank", **({"vence": vence} if vence else {})}))
+            desc = r["title"].strip()
+            if saldo_anterior_nubank(desc):
+                continue
+            out.txns.append(Txn(dt, desc, -br_decimal(r["amount"]), account, path.name,
+                                {"meio": "Crédito Nubank", **({"vence": vence} if vence else {}), **parcela_nubank(desc)}))
+    if so_parcelas_futuras(out.txns):
+        out.meta["futura"] = True
     return out
 
 
@@ -319,6 +352,8 @@ def parse_ofx(path: Path, account: str | None = None) -> Parsed:
     total = Decimal(0)
     for bloco in re.findall(r"<STMTTRN>(.*?)</STMTTRN>", t, re.S | re.I):
         memo = _ofx_tag(bloco, "MEMO") or _ofx_tag(bloco, "NAME")
+        if cartao and saldo_anterior_nubank(memo):
+            continue
         desc, meio = _ofx_desc(memo)
         valor = Decimal(_ofx_tag(bloco, "TRNAMT"))
         dt = _ofx_date(_ofx_tag(bloco, "DTPOSTED"))
@@ -328,10 +363,15 @@ def parse_ofx(path: Path, account: str | None = None) -> Parsed:
         if account.startswith("Assets:Cora") and meio != "Outro":
             meio += " PJ"  # como no CSV do Cora: "Pix PJ", "Boleto PJ"
         meta = {"meio": conf.get("meio") or meio, "fitid": _ofx_tag(bloco, "FITID")}
+        if conf.get("tipo") == "cora_pj":
+            meta["_id"] = id_cora(desc)  # o mesmo lançamento no CSV do Cora não pode entrar de novo
         if cartao:
             meta.update({"vence": vence.isoformat(), "fatura": f"{vence:%Y-%m}"})
             desc = memo
+            meta.update(parcela_nubank(desc))
         out.txns.append(Txn(dt, desc, valor, account, path.name, meta))
+    if cartao and so_parcelas_futuras(out.txns):
+        out.meta["futura"] = True
     bal = re.search(r"<LEDGERBAL>(.*?)</LEDGERBAL>", t, re.S | re.I)
     if bal and not cartao:
         asof = _ofx_date(_ofx_tag(bal.group(1), "DTASOF"))
@@ -366,6 +406,9 @@ def parse_inter_card_csv(path: Path, account: str | None = None) -> Parsed:
     cfg = yaml.safe_load((CONFIG_DIR / "accounts.yaml").read_text()) or {}
     account = account or cfg["sources"]["inter_card"]
     dia_venc = int(((cfg.get("card_cycles") or {}).get(account) or {}).get("vence", 15))
+    # o Inter exporta a lista de compras de um período com o mesmo cabeçalho da fatura ("inter-from-<data>-to-<data>.csv")
+    if re.search(r"\d{4}-\d{2}-\d{2}.*\d{4}-\d{2}-\d{2}", path.name):
+        raise ValueError("é um extrato por período, não uma fatura: baixe a fatura de cada mês")
     m = re.search(r"(\d{4})-(\d{2})", path.name)
     out = Parsed()
     with path.open(encoding="utf-8-sig") as f:
@@ -376,6 +419,9 @@ def parse_inter_card_csv(path: Path, account: str | None = None) -> Parsed:
         ult = max(datetime.strptime(r["Data"], "%d/%m/%Y").date() for r in linhas if not r["Tipo"].startswith("Parcela"))
         vence = add_months(ult.replace(day=dia_venc), 1)
     a_vista = [r for r in linhas if not r["Tipo"].startswith("Parcela")]
+    ultima = max((datetime.strptime(r["Data"], "%d/%m/%Y").date() for r in a_vista), default=None)
+    if ultima and ultima > vence:
+        raise ValueError(f"tem compra em {ultima:%d/%m/%Y}, depois do vencimento {vence:%d/%m/%Y}: não é essa fatura")
     out.meta = {"kind": "inter_card", "pasta": "inter-cartao" if a_vista else "inter-cartao/futuras", "fatura_vence": vence}
     if not a_vista:  # fatura futura: só parcelas que ainda vão ser cobradas (a previsão já conta com elas)
         out.meta["futura"] = True

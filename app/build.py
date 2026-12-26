@@ -129,7 +129,7 @@ LAG_REEMBOLSO = 5  # dias mínimos entre o gasto e o pagamento que o reembolsa
 
 
 def pix_credito(a: Txn, b: Txn) -> bool:
-    """Pix no crédito: a conta recebe o valor (ex.: +80) e o cartão cobra valor + juros (-85,71), até 45 dias
+    """Pix no crédito: a conta recebe o valor (ex.: +100) e o cartão cobra valor + juros (-105), até 45 dias
     depois. Casa os dois; a diferença vira tarifa."""
     conta, cart = (a, b) if a.account.startswith("Assets") else (b, a)
     if not (conta.account.startswith("Assets") and cart.account.startswith("Liabilities:Cartao")):
@@ -190,7 +190,12 @@ def build(verbose: bool = True) -> dict:
             # mesmo que a descrição mude entre formatos; o primeiro arquivo (mais antigo) dá a descrição
             key = (t.account, t.date, t.amount, t.meta.get("_id") or t.desc)
             c[key] += 1
-            first_seen.setdefault(key, (kind, t))
+            visto = first_seen.get(key)
+            # Cora em CSV e OFX: fica o texto do OFX, para não mudar a chave das categorias já decididas
+            if visto is None or (str(t.meta.get("_id", "")).startswith("cora ")
+                                 and t.source.lower().endswith(".ofx")
+                                 and not visto[1].source.lower().endswith(".ofx")):
+                first_seen[key] = (kind, t)
         for key, n in c.items():
             best[key] = max(best.get(key, 0), n)
     txns = [(first_seen[k][0], first_seen[k][1]) for k, n in best.items() for _ in range(n)]

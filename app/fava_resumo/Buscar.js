@@ -1,4 +1,4 @@
-// Aba "Buscar": uma caixa que entende texto, valores (33,96 · ~130 · >500 · 100-200) e datas (21/09 · set · set/26).
+// Aba "Buscar": uma caixa que entende texto, valores (50,00 · ~130 · >500 · 100-200) e datas (21/09 · set · set/26).
 
 // empresas que pagam/reembolsam (config/accounts.yaml → empresas): id da conta -> nome para exibir
 const EMP = () => { try { return JSON.parse(document.getElementById("fin-cfg").textContent).empresas || {}; } catch { return {}; } };
