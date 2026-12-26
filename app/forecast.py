@@ -231,8 +231,8 @@ def forecast(entries, today: date, horizon: int | None = None, cfg: dict | None 
         if not exp:
             continue
         desc = re.sub(r"\s*(\(Parcela.*| - Parcela \d+/\d+)$", "", e.narration).strip()
-        # a mesma compra vem com nomes diferentes no PDF e no CSV ("LOJA CENTRO SP 000183" / "LOJA CENTRO SP"):
-        # identifica pela data da compra, nº de parcelas, conta e valor (arredondado: 110,01 / 109,99)
+        # a mesma compra vem com nomes diferentes no PDF e no CSV ("LOJA CENTRO SP 000001" / "LOJA CENTRO SP"):
+        # identifica pela data da compra, nº de parcelas, conta e valor (arredondado: 50,01 / 49,99)
         compra = add_months(e.date, -(n - 1))
         key = (total, compra, exp[0].account, round(abs(exp[0].units.number)))
         if key not in latest:  # Nubank: da 2ª parcela em diante a data vem um dia antes (10/03 -> 09/04) e o valor muda centavos

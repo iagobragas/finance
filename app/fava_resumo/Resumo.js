@@ -134,7 +134,7 @@ function headerSearch() {
   const f = document.createElement("form");
   f.className = "fin-search";
   f.style.cssText = "margin-left:auto;margin-right:12px;display:flex";
-  f.innerHTML = '<input type="search" placeholder="Buscar gasto: uber, 33,96, mercado set…" aria-label="Buscar" style="width:280px;font:13px var(--font-ui);padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;outline:none">';
+  f.innerHTML = '<input type="search" placeholder="Buscar gasto: uber, 50,00, mercado set…" aria-label="Buscar" style="width:280px;font:13px var(--font-ui);padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;outline:none">';
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     const q = f.querySelector("input").value.trim();

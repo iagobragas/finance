@@ -28,7 +28,7 @@ def _sem(s: str) -> str:
 
 
 def nome(desc: str) -> str:
-    """'PG *DRY COMPANY B' -> 'Dry Company', 'APPLE.COM/BILL' -> 'Apple', 'ANTHROPIC* CLAUDE SUB' -> 'Anthropic Claude'."""
+    """'PG *LOJA EXEMPLO B' -> 'Loja Exemplo', 'APPLE.COM/BILL' -> 'Apple', 'STREAMING* PLANO SUB' -> 'Streaming Plano'."""
     d = re.sub(r"\(.*?\)", " ", desc)
     d = re.sub(r"^pix enviado\s*-\s*", "", d, flags=re.I)
     d = re.sub(r"^(PG|PAG|IFD|MP|EBN|DL|HTM)\s*\*?\s+", "", d, flags=re.I)
@@ -44,7 +44,7 @@ RUIDO = {"pg", "pag", "com", "bill", "sub", "ifd", "dl", "mp", "ebn", "htm", "ww
 
 def chave(desc: str) -> str:
     """A marca, igual em qualquer formato de extrato: 'APPLE.COM/BILL', 'APPLE COM BILL' -> 'apple';
-    'ANTHROPIC* CLAUDE SUB', 'ANTHROPIC' -> 'anthropic'; 'PG *DRY COMPANY B', 'PG DRY COMPANY B' -> 'dry'."""
+    'STREAMING* PLANO SUB', 'STREAMING' -> 'streaming'; 'PG *LOJA EXEMPLO B', 'PG LOJA EXEMPLO B' -> 'loja'."""
     toks = [t for t in re.split(r"[^a-z0-9]+", _sem(desc)) if t and t not in RUIDO and len(t) > 1 and not t.isdigit()]
     return toks[0] if toks else re.sub(r"[^a-z]", "", _sem(desc))[:24]
 

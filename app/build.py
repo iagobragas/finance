@@ -129,7 +129,7 @@ LAG_REEMBOLSO = 5  # dias mínimos entre o gasto e o pagamento que o reembolsa
 
 
 def pix_credito(a: Txn, b: Txn) -> bool:
-    """Pix no crédito: a conta recebe o valor (ex.: +80) e o cartão cobra valor + juros (-85,71), até 45 dias
+    """Pix no crédito: a conta recebe o valor (ex.: +100) e o cartão cobra valor + juros (-105), até 45 dias
     depois. Casa os dois; a diferença vira tarifa."""
     conta, cart = (a, b) if a.account.startswith("Assets") else (b, a)
     if not (conta.account.startswith("Assets") and cart.account.startswith("Liabilities:Cartao")):
